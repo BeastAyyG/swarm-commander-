@@ -229,8 +229,21 @@ class ShowcaseDirector:
          ("KAMIKAZE", 2)),
     ]
 
+    # Tour program: the small on-screen guide. States: done / current / todo.
+    TOUR_ORDER = [
+        ("scenario", "SCENARIO"),
+        ("adversary", "ADVERSARY AI"),
+        ("detection", "AI DETECTION"),
+        ("tasking", "AUTO TASKING"),
+        ("interception", "INTERCEPT"),
+        ("zones", "ZONES"),
+        ("library", "THREAT LIB"),
+        ("scoring", "SCORING"),
+    ]
+
     def __init__(self, orch, steps):
         self.orch = orch
+        self.total_steps = steps
         self.beats = [(int(f * steps), text, inj)
                       for f, text, inj in self.BEATS]
         self.next_beat = 0
@@ -336,6 +349,20 @@ class ShowcaseDirector:
                   f"T+{e.t:05.0f}s interceptor {d.get('interceptor_id')}"
                   f" -> track {d.get('track_id')}", PAL["accent"])
 
+    def tour_progress(self):
+        """Ordered (key, label, state); state in done/current/todo."""
+        states = []
+        current_seen = False
+        for key, label in self.TOUR_ORDER:
+            if key in self._tour_done:
+                states.append((key, label, "done"))
+            elif not current_seen:
+                states.append((key, label, "current"))
+                current_seen = True
+            else:
+                states.append((key, label, "todo"))
+        return states
+
     # ── script ────────────────────────────────────────────
     def update(self, step_i, sim_t):
         """Fire due beats; expire old banners."""
@@ -346,6 +373,7 @@ class ShowcaseDirector:
             self._announce(text, PAL["accent"], ttl=6.0)
             self._log(sim_t, f"T+{sim_t:05.0f}s {text}", PAL["accent"])
             if inj:
+                self._tour_done.add("library")
                 profile, count = inj
                 try:
                     ids = self.orch.inject_wave(profile, count)
@@ -353,6 +381,8 @@ class ShowcaseDirector:
                               PAL["dim"])
                 except Exception as exc:  # never break the show
                     self._log(sim_t, f"  injection failed: {exc}", PAL["hit"])
+        if step_i >= self.total_steps:
+            self._tour_done.add("scoring")
         now = time.time()
         self.banners = [b for b in self.banners if b[0] > now]
         self.pulses = [p for p in self.pulses if now - p[2] < 1.8]
@@ -738,6 +768,32 @@ def _draw_panel(screen, pygame, fonts, orch, status, report, ticker,
         y += 15
 
 
+def _draw_tour(screen, pygame, fonts, director, map_rect):
+    """Small tour program: current feature highlighted, upcoming dimmed.
+
+    Top-right of the map: done = faint check, current = accent, todo = dim.
+    """
+    mx, my, mw, _ = (int(v) for v in map_rect)
+    rows = director.tour_progress()
+    bw, bh = 176, 26 + 17 * len(rows)
+    bx, by = mx + mw - bw - 14, my + 44
+    back = pygame.Surface((bw, bh), pygame.SRCALPHA)
+    back.fill((7, 11, 17, 190))
+    screen.blit(back, (bx, by))
+    pygame.draw.rect(screen, PAL["hairline"], (bx, by, bw, bh), 1)
+    _blit(fonts, screen, "small", "TOUR", PAL["dim"], (bx + 10, by + 7))
+    y = by + 26
+    for _key, label, state in rows:
+        if state == "done":
+            mark, col = "x", PAL["faint"]
+        elif state == "current":
+            mark, col = ">", PAL["accent"]
+        else:
+            mark, col = "-", PAL["dim"]
+        _blit(fonts, screen, "small", f"{mark} {label}", col, (bx + 10, y))
+        y += 17
+
+
 def _draw_banners(screen, pygame, fonts, banners, now, map_rect):
     """Center-top announcements with fade-out (wall-clock timing)."""
     mx, my, mw, _ = (int(v) for v in map_rect)
@@ -915,6 +971,7 @@ def run_visual(scenario, steps=600, seed=0, difficulty="normal", auto=True,
         if director:
             _draw_banners(screen, pygame, fonts, director.banners,
                           time.time(), map_rect)
+            _draw_tour(screen, pygame, fonts, director, map_rect)
 
         if orch.paused:
             _blit(fonts, screen, "big", "PAUSED", PAL["unknown"],

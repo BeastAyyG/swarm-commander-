@@ -358,6 +358,24 @@ class TestShowcaseTour(unittest.TestCase):
         d.update(201, 201.0)  # KAMIKAZE beat
         self.assertEqual(o.injected, [("SWARM", 3), ("KAMIKAZE", 2)])
 
+    def test_tour_progress_states(self):
+        from trainer.common import EventType
+        d, o = self._director()
+        prog = d.tour_progress()
+        self.assertEqual([s for _, _, s in prog],
+                         ["current"] + ["todo"] * 7)
+        o.bus.fire(EventType.SCENARIO_START, 0.0)
+        o.bus.fire(EventType.ADVERSARY_SPAWNED, 20.0, {"profile": "RECON"})
+        prog = d.tour_progress()
+        self.assertEqual([s for _, _, s in prog],
+                         ["done", "done", "current"] + ["todo"] * 5)
+        d.update(102, 102.0)  # SWARM injection beat marks library done
+        prog = dict((k, s) for k, _, s in d.tour_progress())
+        self.assertEqual(prog["library"], "done")
+        d.update(300, 300.0)  # end of run marks scoring done
+        prog = dict((k, s) for k, _, s in d.tour_progress())
+        self.assertEqual(prog["scoring"], "done")
+
     def test_no_bus_still_constructs(self):
         from types import SimpleNamespace
         d = ShowcaseDirector(SimpleNamespace(tracks=[]), steps=100)
