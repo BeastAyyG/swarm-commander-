@@ -397,19 +397,53 @@ def _view_transform(status, width, height, margin=120.0, rect=None):
 
 
 def _draw_triangle(surface, pygame, to_screen, x, y, heading, size, color):
-    """Draw a filled triangle pointing along heading (radians, math convention)."""
+    """Draw a filled triangle pointing along heading (radians, math convention).
+
+    Uses anti-aliased gfxdraw when available; falls back to plain polygon.
+    """
     nose = (x + size * math.cos(heading), y + size * math.sin(heading))
     left = (x + size * 0.7 * math.cos(heading + 2.5),
             y + size * 0.7 * math.sin(heading + 2.5))
     right = (x + size * 0.7 * math.cos(heading - 2.5),
              y + size * 0.7 * math.sin(heading - 2.5))
-    pts = [to_screen(*p) for p in (nose, left, right)]
-    pygame.draw.polygon(surface, color, pts)
+    ipts = [(int(p[0]), int(p[1])) for p in
+            (to_screen(*nose), to_screen(*left), to_screen(*right))]
+    gfx = getattr(pygame, "gfxdraw", None)
+    if gfx is not None:
+        gfx.filled_polygon(surface, ipts, color)
+        gfx.aapolygon(surface, ipts, color)
+    else:
+        pygame.draw.polygon(surface, color, ipts)
+
+
+def _aa_line(surface, pygame, color, p1, p2, width=1):
+    """Anti-aliased line with fallback."""
+    gfx = getattr(pygame, "gfxdraw", None)
+    x1, y1, x2, y2 = int(p1[0]), int(p1[1]), int(p2[0]), int(p2[1])
+    if gfx is not None and width <= 1:
+        gfx.aaline(surface, x1, y1, x2, y2, color)
+    else:
+        pygame.draw.line(surface, color, (x1, y1), (x2, y2), width)
+
+
+def _aa_dot(surface, pygame, color, center, radius):
+    """Anti-aliased filled dot with fallback."""
+    gfx = getattr(pygame, "gfxdraw", None)
+    cx, cy = int(center[0]), int(center[1])
+    if gfx is not None:
+        gfx.filled_circle(surface, cx, cy, radius, color)
+        gfx.aacircle(surface, cx, cy, radius, color)
+    else:
+        pygame.draw.circle(surface, color, (cx, cy), radius)
 
 
 def _make_fonts(pygame):
     """Mono-first font stack for the instrument read-out."""
-    stack = "dejavusansmono,consolas,menlo,monospace"
+    # Windows laptops: Consolas first (crisp ClearType mono); elsewhere
+    # DejaVu Sans Mono. A bad fallback font is the classic "ugly" cause.
+    stack = ("consolas,dejavusansmono,menlo,monospace"
+             if sys.platform == "win32"
+             else "dejavusansmono,consolas,menlo,monospace")
     try:
         return {
             "title": pygame.font.SysFont(stack, 20, bold=True),
@@ -504,13 +538,13 @@ def _draw_map(screen, pygame, fonts, status, to_screen, scale, map_rect,
         if tid in track_pos:
             x1, y1 = to_screen(d.get("x", 0.0), d.get("y", 0.0))
             x2, y2 = to_screen(*track_pos[tid])
-            pygame.draw.line(screen, PAL["faint"], (x1, y1), (x2, y2), 1)
+            _aa_line(screen, pygame, PAL["faint"], (x1, y1), (x2, y2))
 
     # tracks: dots colored by classification
     for tr in status.get("tracks") or []:
         sx, sy = to_screen(tr.get("x", 0.0), tr.get("y", 0.0))
         col = CLS_COLOR.get(tr.get("classification"), PAL["dim"])
-        pygame.draw.circle(screen, col, (int(sx), int(sy)), 3)
+        _aa_dot(screen, pygame, col, (sx, sy), 3)
         _blit(fonts, screen, "small", f"T{tr.get('id', '?')}", col,
               (int(sx) + 6, int(sy) - 18))
 
@@ -521,11 +555,8 @@ def _draw_map(screen, pygame, fonts, status, to_screen, scale, map_rect,
         scr = [to_screen(x, y) for x, y, _rgb in pts]
         n = len(scr)
         for i in range(1, n):
-            alpha = int(90 * i / n)
-            col = pts[0][2] + (alpha,) if len(pts[0]) > 2 else (alpha,)
-            # pts entries are (x, y, rgb); draw segment
             rgb = pts[i][2]
-            pygame.draw.line(screen, rgb, scr[i - 1], scr[i], 1)
+            _aa_line(screen, pygame, rgb, scr[i - 1], scr[i])
 
     # defenders
     for d in status.get("defenders") or []:
@@ -541,8 +572,10 @@ def _draw_map(screen, pygame, fonts, status, to_screen, scale, map_rect,
         sx, sy = to_screen(x, y)
         if a.get("neutralized"):
             col = PAL["dead"]
-            pygame.draw.line(screen, col, (sx - 7, sy - 7), (sx + 7, sy + 7), 2)
-            pygame.draw.line(screen, col, (sx - 7, sy + 7), (sx + 7, sy - 7), 2)
+            _aa_line(screen, pygame, col, (sx - 7, sy - 7), (sx + 7, sy + 7),
+                     width=2)
+            _aa_line(screen, pygame, col, (sx - 7, sy + 7), (sx + 7, sy - 7),
+                     width=2)
         else:
             col = PAL["hostile"] if not a.get("spent") else PAL["dead"]
             _draw_triangle(screen, pygame, to_screen, x, y,
@@ -763,6 +796,18 @@ def run_visual(scenario, steps=600, seed=0, difficulty="normal", auto=True,
     Returns the final scorer report dict.
     """
     import pygame  # noqa: F401  (guarded: ImportError -> headless fallback)
+
+    if sys.platform == "win32":
+        # Stop Windows display scaling from upscaling (blurring) the window
+        # on high-DPI laptop screens. Must run before the window is created.
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per-monitor V2
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
 
     scenario = _resolve_scenario(scenario)
     if showcase and zones is None:
