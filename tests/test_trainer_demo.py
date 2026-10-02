@@ -20,6 +20,7 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 from trainer.demo import (
+    ShowcaseDirector,
     run_headless,
     format_tick,
     format_report,
@@ -277,6 +278,91 @@ class TestMain(unittest.TestCase):
             report = main(["--steps", "3"], orchestrator_factory=_factory)
         self.assertIsInstance(report, dict)
         self.assertIn("AFTER-ACTION REPORT", buf.getvalue())
+
+
+# ══════════════════════════════════════════════════════════
+#  Showcase guided tour (pure logic, no pygame needed)
+# ══════════════════════════════════════════════════════════
+
+class _FakeBus:
+    def __init__(self):
+        self.subs = {}
+
+    def subscribe(self, etype, fn):
+        self.subs.setdefault(etype, []).append(fn)
+
+    def fire(self, etype, t, details=None):
+        from trainer.common import EventType, SimEvent  # noqa: F401
+        e = SimEvent(t=t, type=etype, details=details or {})
+        for fn in self.subs.get(etype, []):
+            fn(e)
+
+
+class _TourOrch:
+    def __init__(self):
+        from types import SimpleNamespace
+        self.bus = _FakeBus()
+        self.tracks = []
+        self.injected = []
+        self.ns = SimpleNamespace(bus=self.bus, tracks=self.tracks)
+
+    def inject_wave(self, profile, count):
+        self.injected.append((profile, count))
+        return list(range(count))
+
+
+class TestShowcaseTour(unittest.TestCase):
+    def _director(self):
+        o = _TourOrch()
+        # Director only needs .bus / .tracks; give it the namespace.
+        o.ns.inject_wave = o.inject_wave
+        o.ns.injected = o.injected
+        return ShowcaseDirector(o.ns, steps=300), o
+
+    def test_numbered_tour_fires_in_order(self):
+        from trainer.common import EventType
+        d, o = self._director()
+        o.bus.fire(EventType.SCENARIO_START, 0.0)
+        o.bus.fire(EventType.ADVERSARY_SPAWNED, 20.0, {"profile": "RECON"})
+        o.bus.fire(EventType.TRACK_CLASSIFIED, 25.0,
+                   {"track_id": 7, "classification": "HOSTILE"})
+        o.bus.fire(EventType.INTERCEPT_ASSIGNED, 30.0,
+                   {"interceptor_id": 0, "track_id": 7})
+        o.bus.fire(EventType.NEUTRALIZED, 60.0,
+                   {"drone_id": 100, "interceptor_id": 0})
+        o.bus.fire(EventType.ZONE_VIOLATION, 70.0,
+                   {"drone_id": 101, "zone_id": "no_fly_hq"})
+        tour = [b[1] for b in d.banners if b[1].startswith("FEATURE")]
+        nums = [t.split("—")[0].strip() for t in tour]
+        self.assertEqual(nums, ["FEATURE 1/8", "FEATURE 2/8", "FEATURE 3/8",
+                               "FEATURE 4/8", "FEATURE 5/8", "FEATURE 6/8"])
+
+    def test_tour_fires_once_per_feature(self):
+        from trainer.common import EventType
+        d, o = self._director()
+        o.bus.fire(EventType.SCENARIO_START, 0.0)
+        o.bus.fire(EventType.SCENARIO_START, 1.0)
+        tour = [b[1] for b in d.banners if b[1].startswith("FEATURE")]
+        self.assertEqual(len(tour), 1)
+
+    def test_beats_fire_and_inject_threat_library(self):
+        d, o = self._director()
+        d.update(5, 5.0)
+        self.assertEqual(o.injected, [])
+        d.update(6, 6.0)      # opening beat, no injection
+        self.assertEqual(o.injected, [])
+        d.update(102, 102.0)  # SWARM beat
+        self.assertEqual(o.injected, [("SWARM", 3)])
+        lib = [b[1] for b in d.banners if "THREAT LIBRARY" in b[1]]
+        self.assertTrue(any("7/8" in b for b in lib))
+        d.update(201, 201.0)  # KAMIKAZE beat
+        self.assertEqual(o.injected, [("SWARM", 3), ("KAMIKAZE", 2)])
+
+    def test_no_bus_still_constructs(self):
+        from types import SimpleNamespace
+        d = ShowcaseDirector(SimpleNamespace(tracks=[]), steps=100)
+        d.update(50, 50.0)  # must not raise
+        self.assertEqual(d.next_beat, 2)  # first two beats fired
 
 
 if __name__ == "__main__":

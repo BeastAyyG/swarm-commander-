@@ -15,11 +15,13 @@ Modes:
     headless   Print tick lines + final after-action report (default).
     --visual   Interactive pygame view (SPACE pause, A auto-assign,
                I inject ATTACK wave, Q quit).
-    --showcase Auto mode: self-running showcase. Plays the scenario, injects
-               scripted threat profiles from the threat library on a schedule,
-               enables demo zones (no-fly + jammed), turns bus events into
-               on-screen announcements, and shows a live instrument panel.
-               Needs no input; ideal for booths and recordings.
+    --showcase   Auto mode: self-running guided tour of every feature.
+               Plays the scenario, announces each feature with numbered
+               on-screen banners (scenario engine, adversary AI, AI
+               detection, auto tasking, interception, zones, threat
+               library, scoring), injects scripted threat profiles,
+               enables demo zones, and holds the graded debrief at the
+               end. Needs no input; ideal for booths and recordings.
 
 The orchestrator (src/trainer/orchestrator.py) is imported lazily so this
 module stays importable and unit-testable without it; tests inject a fake
@@ -208,19 +210,21 @@ SHOWCASE_ZONES = [
 # ══════════════════════════════════════════════════════════
 
 class ShowcaseDirector:
-    """Scripted auto-demo driver.
+    """Scripted auto-demo driver: a numbered guided tour of every feature.
 
-    Fires timed beats (threat-profile injections from the threat library,
-    each with an on-screen banner) and converts bus events into banner
-    announcements, an event ticker, and map pulse rings. Pure logic —
-    unit-testable without pygame.
+    Fires timed beats (threat-profile injections from the threat library)
+    and converts bus events into numbered FEATURE announcements, banner
+    alerts, an event ticker, and map pulse rings. Pure logic — unit-testable
+    without pygame.
     """
 
     # (fraction of total steps, banner text, inject (profile, count) | None)
     BEATS = [
-        (0.02, "AUTO SHOWCASE — COUNTER-DRONE TRAINER", None),
-        (0.34, "THREAT INJECTION — SWARM RAID GROUP", ("SWARM", 3)),
-        (0.67, "THREAT INJECTION — FPV KAMIKAZE", ("KAMIKAZE", 2)),
+        (0.02, "AUTO SHOWCASE — guided tour of every feature", None),
+        (0.34, "FEATURE 7/8 — THREAT LIBRARY: live SWARM injection",
+         ("SWARM", 3)),
+        (0.67, "FEATURE 7/8 — THREAT LIBRARY: live KAMIKAZE injection",
+         ("KAMIKAZE", 2)),
     ]
 
     def __init__(self, orch, steps):
@@ -231,14 +235,18 @@ class ShowcaseDirector:
         self.banners = []   # (expire_sim_t, text, color)
         self.ticker = []    # (sim_t, text, color), newest last, capped
         self.pulses = []    # (x, y, t0) expanding rings on the map
+        self._tour_done = set()
         self._last_hostile_banner = -1e9
         bus = getattr(orch, "bus", None)
         if bus is not None:
             from trainer.common import EventType
+            bus.subscribe(EventType.SCENARIO_START, self._on_scenario_start)
+            bus.subscribe(EventType.ADVERSARY_SPAWNED, self._on_spawned)
             bus.subscribe(EventType.TRACK_CLASSIFIED, self._on_classified)
             bus.subscribe(EventType.NEUTRALIZED, self._on_neutralized)
             bus.subscribe(EventType.ASSET_HIT, self._on_asset_hit)
             bus.subscribe(EventType.ZONE_VIOLATION, self._on_zone)
+            bus.subscribe(EventType.COMMS_DEGRADED, self._on_zone)
             bus.subscribe(EventType.INTERCEPT_ASSIGNED, self._on_assigned)
 
     # ── helpers ───────────────────────────────────────────
@@ -249,6 +257,16 @@ class ShowcaseDirector:
         self.ticker.append((sim_t, text, color))
         del self.ticker[:-9]
 
+    def _tour(self, key, num, title, sim_t):
+        """Numbered guided-tour announcement, fired once per feature."""
+        if key in self._tour_done:
+            return
+        self._tour_done.add(key)
+        self._announce(f"FEATURE {num}/8 — {title}", PAL["accent"], sim_t,
+                       ttl=7.0)
+        self._log(sim_t, f"T+{sim_t:05.0f}s FEATURE {num}/8: {title}",
+                  PAL["accent"])
+
     def _pulse_at_track(self, track_id, sim_t):
         for tr in getattr(self.orch, "tracks", []) or []:
             if getattr(tr, "track_id", None) == track_id:
@@ -256,9 +274,21 @@ class ShowcaseDirector:
                 break
 
     # ── bus event handlers (defensive: details may be sparse) ──
+    def _on_scenario_start(self, e):
+        self._tour("scenario", 1, "SCENARIO ENGINE — scripted threat waves",
+                   e.t)
+
+    def _on_spawned(self, e):
+        d = e.details or {}
+        self._tour("adversary", 2,
+                   f"ADVERSARY AI — {d.get('profile', 'hostile')} airborne",
+                   e.t)
+
     def _on_classified(self, e):
         d = e.details or {}
         if d.get("classification") == "HOSTILE":
+            self._tour("detection", 3,
+                       "AI DETECTION — radar + tracker + classifier", e.t)
             self._log(e.t, f"T+{e.t:05.0f}s HOSTILE track {d.get('track_id')}",
                       PAL["hostile"])
             if e.t - self._last_hostile_banner > 8.0:
@@ -270,6 +300,9 @@ class ShowcaseDirector:
 
     def _on_neutralized(self, e):
         d = e.details or {}
+        self._tour("interception", 5,
+                   "INTERCEPTION — predictive pursuit, threat neutralized",
+                   e.t)
         self._announce(
             f"THREAT NEUTRALIZED — drone {d.get('drone_id')}", PAL["friendly"],
             e.t, ttl=6.0)
@@ -287,12 +320,15 @@ class ShowcaseDirector:
 
     def _on_zone(self, e):
         d = e.details or {}
+        self._tour("zones", 6, "ZONES — no-fly and jammed regions live", e.t)
         self._log(e.t,
-                  f"T+{e.t:05.0f}s zone violation: drone {d.get('drone_id')}"
+                  f"T+{e.t:05.0f}s zone event: drone {d.get('drone_id')}"
                   f" in {d.get('zone_id')}", PAL["unknown"])
 
     def _on_assigned(self, e):
         d = e.details or {}
+        self._tour("tasking", 4, "AUTO TASKING — interceptor on the hunt",
+                   e.t)
         self._log(e.t,
                   f"T+{e.t:05.0f}s interceptor {d.get('interceptor_id')}"
                   f" -> track {d.get('track_id')}", PAL["accent"])
@@ -683,6 +719,27 @@ def _draw_banners(screen, pygame, fonts, banners, sim_t, map_rect):
         y += h + 28
 
 
+def _draw_report_overlay(screen, pygame, fonts, report, width, height):
+    """End-of-showcase after-action debrief, held on screen."""
+    overlay = pygame.Surface((width, height), pygame.SRCALPHA)
+    overlay.fill((4, 7, 12, 235))
+    screen.blit(overlay, (0, 0))
+    cx = width / 2
+    _blit(fonts, screen, "title", "AFTER-ACTION REPORT", PAL["text"],
+          (cx - 150, 120))
+    _blit(fonts, screen, "small", "FEATURE 8/8 — SCORING: graded debrief",
+          PAL["accent"], (cx - 150, 152))
+    grade = (report or {}).get("grade", "-")
+    _blit(fonts, screen, "huge", f"GRADE {grade}", PAL["accent"],
+          (cx - 150, 200))
+    lines = format_report(report).splitlines()[2:]  # skip title + grade lines
+    y = 280
+    for line in lines:
+        _blit(fonts, screen, "big", line.strip(), PAL["text"], (cx - 320, y))
+        y += 34
+    _blit(fonts, screen, "small", "Q quit", PAL["faint"], (cx - 320, y + 30))
+
+
 def run_visual(scenario, steps=600, seed=0, difficulty="normal", auto=True,
                orchestrator_factory=None, max_seconds=None, showcase=False,
                zones=None, steps_per_second=30):
@@ -820,6 +877,21 @@ def run_visual(scenario, steps=600, seed=0, difficulty="normal", auto=True,
         paused_hint_t = sim_t
 
         pygame.display.flip()
+
+    if showcase and step_i >= steps:
+        # FEATURE 8/8 — hold the graded debrief on screen before exiting.
+        _draw_report_overlay(screen, pygame, fonts, orch.report, width,
+                             height)
+        pygame.display.flip()
+        hold_until = time.time() + 8.0
+        holding = True
+        while holding and time.time() < hold_until:
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT or (
+                        event.type == pygame.KEYDOWN and event.key in
+                        (pygame.K_q, pygame.K_ESCAPE)):
+                    holding = False
+            pygame.time.wait(50)
 
     pygame.quit()
     return orch.report
