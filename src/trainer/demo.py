@@ -16,12 +16,14 @@ Modes:
     --visual   Interactive pygame view (SPACE pause, A auto-assign,
                I inject ATTACK wave, Q quit).
     --showcase   Auto mode: self-running guided tour of every feature.
-               Plays the scenario, announces each feature with numbered
-               on-screen banners (scenario engine, adversary AI, AI
-               detection, auto tasking, interception, zones, threat
-               library, scoring), injects scripted threat profiles,
-               enables demo zones, and holds the graded debrief at the
-               end. Needs no input; ideal for booths and recordings.
+               Plays the scenario at a recording-friendly pace (4 sim
+               steps/second, ~85 s for the default 300-step run), announces
+               each feature with numbered on-screen banners (scenario
+               engine, adversary AI, AI detection, auto tasking,
+               interception, zones, threat library, scoring), injects
+               scripted threat profiles, enables demo zones, and holds the
+               graded debrief on screen at the end. Needs no input; ideal
+               for booths and recordings. Use --speed N to change pacing.
 
 The orchestrator (src/trainer/orchestrator.py) is imported lazily so this
 module stays importable and unit-testable without it; tests inject a fake
@@ -250,8 +252,10 @@ class ShowcaseDirector:
             bus.subscribe(EventType.INTERCEPT_ASSIGNED, self._on_assigned)
 
     # ── helpers ───────────────────────────────────────────
-    def _announce(self, text, color, sim_t, ttl=5.0):
-        self.banners.append((sim_t + ttl, text, color))
+    # Banner/pulse lifetimes are WALL-CLOCK so they stay readable at any
+    # sim speed (critical for recording: sim-time expiry would flash by).
+    def _announce(self, text, color, ttl=4.0):
+        self.banners.append((time.time() + ttl, text, color))
 
     def _log(self, sim_t, text, color):
         self.ticker.append((sim_t, text, color))
@@ -262,15 +266,14 @@ class ShowcaseDirector:
         if key in self._tour_done:
             return
         self._tour_done.add(key)
-        self._announce(f"FEATURE {num}/8 — {title}", PAL["accent"], sim_t,
-                       ttl=7.0)
+        self._announce(f"FEATURE {num}/8 — {title}", PAL["accent"], ttl=7.0)
         self._log(sim_t, f"T+{sim_t:05.0f}s FEATURE {num}/8: {title}",
                   PAL["accent"])
 
-    def _pulse_at_track(self, track_id, sim_t):
+    def _pulse_at_track(self, track_id):
         for tr in getattr(self.orch, "tracks", []) or []:
             if getattr(tr, "track_id", None) == track_id:
-                self.pulses.append((tr.x, tr.y, sim_t))
+                self.pulses.append((tr.x, tr.y, time.time()))
                 break
 
     # ── bus event handlers (defensive: details may be sparse) ──
@@ -295,8 +298,8 @@ class ShowcaseDirector:
                 self._last_hostile_banner = e.t
                 self._announce(
                     f"HOSTILE TRACK {d.get('track_id')} CONFIRMED",
-                    PAL["hostile"], e.t)
-                self._pulse_at_track(d.get("track_id"), e.t)
+                    PAL["hostile"])
+                self._pulse_at_track(d.get("track_id"))
 
     def _on_neutralized(self, e):
         d = e.details or {}
@@ -305,15 +308,15 @@ class ShowcaseDirector:
                    e.t)
         self._announce(
             f"THREAT NEUTRALIZED — drone {d.get('drone_id')}", PAL["friendly"],
-            e.t, ttl=6.0)
+            ttl=6.0)
         self._log(e.t,
                   f"T+{e.t:05.0f}s kill: interceptor {d.get('interceptor_id')}"
                   f" -> drone {d.get('drone_id')}", PAL["friendly"])
-        self._pulse_at_track(d.get("track_id"), e.t)
+        self._pulse_at_track(d.get("track_id"))
 
     def _on_asset_hit(self, e):
         d = e.details or {}
-        self._announce(f"ASSET HIT — {d.get('asset_id')}", PAL["hit"], e.t,
+        self._announce(f"ASSET HIT — {d.get('asset_id')}", PAL["hit"],
                        ttl=6.0)
         self._log(e.t, f"T+{e.t:05.0f}s ASSET HIT {d.get('asset_id')}",
                   PAL["hit"])
@@ -340,7 +343,7 @@ class ShowcaseDirector:
                and step_i >= self.beats[self.next_beat][0]):
             _, text, inj = self.beats[self.next_beat]
             self.next_beat += 1
-            self._announce(text, PAL["accent"], sim_t, ttl=6.0)
+            self._announce(text, PAL["accent"], ttl=6.0)
             self._log(sim_t, f"T+{sim_t:05.0f}s {text}", PAL["accent"])
             if inj:
                 profile, count = inj
@@ -350,8 +353,9 @@ class ShowcaseDirector:
                               PAL["dim"])
                 except Exception as exc:  # never break the show
                     self._log(sim_t, f"  injection failed: {exc}", PAL["hit"])
-        self.banners = [b for b in self.banners if b[0] > sim_t]
-        self.pulses = [p for p in self.pulses if sim_t - p[2] < 2.5]
+        now = time.time()
+        self.banners = [b for b in self.banners if b[0] > now]
+        self.pulses = [p for p in self.pulses if now - p[2] < 1.8]
 
 
 # ══════════════════════════════════════════════════════════
@@ -546,13 +550,14 @@ def _draw_map(screen, pygame, fonts, status, to_screen, scale, map_rect,
         _blit(fonts, screen, "small", f"A{a.get('id', '?')}", col,
               (sx + 8, sy + 4))
 
-    # pulse rings (recent events)
+    # pulse rings (recent events, wall-clock timing)
+    _now = time.time()
     for px, py, t0 in pulses:
-        age = sim_t - t0
-        if 0 <= age < 2.5:
+        age = _now - t0
+        if 0 <= age < 1.8:
             sx, sy = to_screen(px, py)
             r = (10 + 60 * age) * max(scale, 0.2)
-            alpha = int(200 * (1 - age / 2.5))
+            alpha = int(200 * (1 - age / 1.8))
             surf = pygame.Surface((int(r * 2) + 4, int(r * 2) + 4),
                                   pygame.SRCALPHA)
             pygame.draw.circle(surf, PAL["hostile"] + (alpha,),
@@ -700,12 +705,12 @@ def _draw_panel(screen, pygame, fonts, orch, status, report, ticker,
         y += 15
 
 
-def _draw_banners(screen, pygame, fonts, banners, sim_t, map_rect):
-    """Center-top announcements with fade-out."""
+def _draw_banners(screen, pygame, fonts, banners, now, map_rect):
+    """Center-top announcements with fade-out (wall-clock timing)."""
     mx, my, mw, _ = (int(v) for v in map_rect)
     y = my + 44
     for expire, text, color in banners[-2:]:  # show at most two
-        remain = expire - sim_t
+        remain = expire - now
         alpha = 255 if remain > 1.0 else int(255 * max(remain, 0.0))
         surf = fonts["big"].render(text, True, color)
         surf.set_alpha(alpha)
@@ -742,7 +747,7 @@ def _draw_report_overlay(screen, pygame, fonts, report, width, height):
 
 def run_visual(scenario, steps=600, seed=0, difficulty="normal", auto=True,
                orchestrator_factory=None, max_seconds=None, showcase=False,
-               zones=None, steps_per_second=30):
+               zones=None, steps_per_second=None):
     """
     Pygame 2-D top-down visualisation.
 
@@ -750,9 +755,11 @@ def run_visual(scenario, steps=600, seed=0, difficulty="normal", auto=True,
     headless). Controls: SPACE pause/resume, A auto-assign, I inject an
     ATTACK wave, Q/Esc quit. max_seconds is a test hook (None = run fully).
 
-    showcase=True enables the auto-showcase director: scripted threat
-    injections, demo zones, announcements and the instrument panel need no
-    input. zones overrides the zone set (showcase defaults apply).
+    showcase=True enables the auto-showcase director: a numbered guided
+    tour of every feature with scripted threat injections, demo zones,
+    announcements and the instrument panel; needs no input.
+    steps_per_second defaults to 4 in showcase mode (recording-friendly
+    pacing, ~85 s for the 300-step scenario) and 30 otherwise.
     Returns the final scorer report dict.
     """
     import pygame  # noqa: F401  (guarded: ImportError -> headless fallback)
@@ -765,8 +772,8 @@ def run_visual(scenario, steps=600, seed=0, difficulty="normal", auto=True,
     orch.reset()
 
     director = ShowcaseDirector(orch, steps) if showcase else None
-    if showcase:
-        steps_per_second = 12
+    if steps_per_second is None:
+        steps_per_second = 4 if showcase else 30
 
     pygame.init()
     width, height = 1280, 800
@@ -861,8 +868,8 @@ def run_visual(scenario, steps=600, seed=0, difficulty="normal", auto=True,
                     director.ticker if director else [],
                     panel_rect, "AUTO SHOWCASE" if showcase else "LIVE")
         if director:
-            _draw_banners(screen, pygame, fonts, director.banners, sim_t,
-                          map_rect)
+            _draw_banners(screen, pygame, fonts, director.banners,
+                          time.time(), map_rect)
 
         if orch.paused:
             _blit(fonts, screen, "big", "PAUSED", PAL["unknown"],
@@ -917,8 +924,12 @@ def parse_args(argv=None):
     p.add_argument("--visual", action="store_true",
                    help="pygame 2-D visualisation (falls back to headless if pygame is missing)")
     p.add_argument("--showcase", action="store_true",
-                   help="auto mode: self-running showcase with scripted threat "
-                        "injections, demo zones and announcements (implies --visual)")
+                   help="auto mode: self-running guided tour of every feature "
+                        "with scripted threat injections, demo zones and "
+                        "announcements (implies --visual)")
+    p.add_argument("--speed", type=float, default=None,
+                   help="visual sim speed in steps/second (default: 4 in "
+                        "showcase mode, 30 otherwise)")
     return p.parse_args(argv)
 
 
@@ -928,12 +939,13 @@ def main(argv=None, orchestrator_factory=None):
     if args.showcase:
         args.visual = True
     if args.visual:
+        sps = args.speed if args.speed else (4 if args.showcase else 30)
         try:
             report = run_visual(
                 args.scenario, steps=args.steps, seed=args.seed,
                 difficulty=args.difficulty, auto=args.auto,
                 orchestrator_factory=orchestrator_factory,
-                showcase=args.showcase)
+                showcase=args.showcase, steps_per_second=sps)
         except ImportError:
             print("pygame not installed; run: pip install pygame "
                   "— falling back to headless.")

@@ -169,3 +169,15 @@ sensor base detection probability (0.98 / 0.95 / 0.90).
 - The pygame visual demo (`--visual`) is code-complete but was only
   smoke-tested against a stub (no display/pygame in this environment);
   the headless path is fully verified.
+
+## Auto-showcase mode (for demos and recordings)
+
+`python src/trainer/demo.py --showcase` runs a self-playing guided tour:
+numbered on-screen banners announce each feature as it happens (scenario
+engine, adversary AI, AI detection, auto tasking, interception, zones,
+threat library via scripted SWARM/KAMIKAZE injections, scoring), with a
+live instrument panel and the graded debrief held on screen at the end.
+
+Pacing is recording-friendly: 4 sim steps/second (~85 s for the default
+300-step run); banner lifetimes are wall-clock so they stay readable.
+Override with `--speed N` (steps/second).
