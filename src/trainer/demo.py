@@ -478,7 +478,7 @@ def _draw_map(screen, pygame, fonts, status, to_screen, scale, map_rect,
     for pts in trails.values():
         if len(pts) < 2:
             continue
-        scr = [to_screen(x, y) for x, y in pts]
+        scr = [to_screen(x, y) for x, y, _rgb in pts]
         n = len(scr)
         for i in range(1, n):
             alpha = int(90 * i / n)
