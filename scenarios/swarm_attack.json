@@ -1,0 +1,82 @@
+{
+  "defenders": {
+    "base": {
+      "x": 0.0,
+      "y": 0.0
+    },
+    "count": 4,
+    "cruise_alt": 45.0,
+    "formation": "CIRCLE",
+    "spacing": 20.0
+  },
+  "description": "Advanced exercise: overlapping ATTACK and SWARM waves strike the HQ and the radar site from multiple directions. Four defenders in CIRCLE formation. Note: waves are intentionally listed out of chronological order; the engine sorts them by at_s.",
+  "dt": 1.0,
+  "duration_s": 420.0,
+  "name": "Swarm Attack",
+  "protected_assets": [
+    {
+      "id": "hq",
+      "radius": 30.0,
+      "value": 100.0,
+      "x": 300.0,
+      "y": 100.0
+    },
+    {
+      "id": "radar",
+      "radius": 25.0,
+      "value": 60.0,
+      "x": 200.0,
+      "y": -150.0
+    }
+  ],
+  "waves": [
+    {
+      "at_s": 65.0,
+      "count": 2,
+      "profile": "ATTACK",
+      "spawn": {
+        "alt": 60.0,
+        "x": 500.0,
+        "y": -400.0
+      },
+      "speed": 20.0,
+      "target_asset": "hq"
+    },
+    {
+      "at_s": 15.0,
+      "count": 3,
+      "profile": "ATTACK",
+      "spawn": {
+        "alt": 55.0,
+        "x": -500.0,
+        "y": 300.0
+      },
+      "speed": 16.0,
+      "target_asset": "radar"
+    },
+    {
+      "at_s": 180.0,
+      "count": 4,
+      "profile": "SWARM",
+      "spawn": {
+        "alt": 45.0,
+        "x": -400.0,
+        "y": 450.0
+      },
+      "speed": 15.0,
+      "target_asset": "radar"
+    },
+    {
+      "at_s": 60.0,
+      "count": 5,
+      "profile": "SWARM",
+      "spawn": {
+        "alt": 50.0,
+        "x": -550.0,
+        "y": -100.0
+      },
+      "speed": 14.0,
+      "target_asset": "hq"
+    }
+  ]
+}
