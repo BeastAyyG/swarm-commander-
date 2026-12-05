@@ -10,6 +10,9 @@ pygame>=2.5.0
 # ArduPilot SITL integration (optional — required for unified_swarm.py and interactive_commander.py)
 dronekit>=2.9.2
 pymavlink>=2.4.40
+# dronekit imports `past` (from the `future` package) on Python 3.12; without
+# it test_sitl_connection fails at import with ModuleNotFoundError.
+future>=1.0.0
 
 # Optional (for advanced simulations)
 scipy>=1.10.0
